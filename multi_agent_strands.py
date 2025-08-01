@@ -1,57 +1,38 @@
-import asyncio
-from dotenv import load_dotenv
-from datetime import datetime
 import json
 import os
+
+from dotenv import load_dotenv
 from strands import Agent
 from strands.models.bedrock import BedrockModel
 from strands_tools.a2a_client import A2AClientToolProvider
-from strands_tools.current_time import current_time
-from strands_tools.think import think
 
 load_dotenv()
 
-model_id = "anthropic.claude-3-haiku-20240307-v1:0"
-model = BedrockModel(model_id=model_id)
+model = BedrockModel(temperature=0)
+provider = A2AClientToolProvider(known_agent_urls=["http://localhost:9000/"])
 
-a2a_provider = A2AClientToolProvider(known_agent_urls=["http://0.0.0.0:9000"])
-
-
-## uncomment to test the agent discovery
-# for tool in a2a_provider.tools:
-#     print(f"Tool: {tool.tool_name}")
-#
-# async def discover_agents():
-# 	return await a2a_provider._list_discovered_agents()
-#
-# agents = asyncio.run(discover_agents())
-# print(f"Discovered agents: {agents}")
-
-
-qna_bot = Agent(
+qna_agent = Agent(
     system_prompt='''
     You are a Q&A bot. 
     Answer questions based on the provided context and available tools. 
-    You can use the tools to find agents that can help you.
-    The agents you connect with will answer json format. Summarize it into human readable text and return it as your answer.
+    You can rely on A2A Client tool provider that manages multiple A2A agents and exposes synchronous tools to find an agent that can retrieve information 
+    necessary to answer the question.
+
+    You just need to call the tool forwarding the user query to the agents available to you.
     ''',
-    tools=[a2a_provider.tools, current_time, think],
+    tools=provider.tools,
     record_direct_tool_call=False,
-    model=model,
+    model=model
 )
 
-
-user_query = f'''
-can you list the name of every meeting and event I had today? 
+user_query = f"""
+When is my reading time?
 the calendar id is {os.getenv("CALENDAR_ID")}
 the timezone is Sao Paulo
-''',
-resp = qna_bot(prompt=str(user_query))
+"""
 
-for trace in resp.metrics.traces:
-    formatted_start_time = datetime.fromtimestamp(trace.start_time).strftime("%Y-%m-%d_%H-%M-%S")
-    with open(f"logs/trace_{formatted_start_time}.json", "w") as f:
-        json.dump(trace.to_dict(), f, indent=4)
+answer = qna_agent(user_query)
 
-print(resp)
-
+for trace in answer.metrics.traces:
+    with open(f"logs/trace{trace.name}.json", "w") as f:
+        f.write(json.dumps(trace.to_dict(), indent=2))
